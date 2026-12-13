@@ -32,11 +32,11 @@ jobs:
       - name: Generate Prisma client
         run: npm run db:generate
 
-      - name: Typecheck all workspaces
-        run: npm run typecheck
-
       - name: Build all workspaces
         run: npm run build
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
 
       - name: Run unit tests
         run: npm test
