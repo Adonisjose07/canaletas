@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit secrets)
+.env
+.env.*
+!.env.example
+
+# Database dumps, local SQLite & ETL artifacts (NEVER commit PII or production dumps)
+*.sql
+!packages/database/sqlite/schema.sql
+*.sql.gz
+*.sqlite
+*.sqlite-*
+*.db
+.local/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

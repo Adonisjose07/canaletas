@@ -1,0 +1,59 @@
+# ============================================================================
+# RainGutters Platform - Desarrollo Local (Windows Hot-Reload Compatible)
+# Uso: docker compose -f docker-compose.dev.yml up --build
+# ============================================================================
+
+services:
+  raingutters-db:
+    image: postgres:16-alpine
+    container_name: raingutters-db-dev
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-raingutters}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-raingutters_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-raingutters}
+    volumes:
+      - raingutters_pgdata_dev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-raingutters} -d ${POSTGRES_DB:-raingutters}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  raingutters-api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: dev
+    container_name: raingutters-api-dev
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      raingutters-db:
+        condition: service_healthy
+    volumes:
+      - ./:/app
+      - raingutters_node_modules:/app/node_modules
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      API_HOST: "0.0.0.0"
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-raingutters}:${POSTGRES_PASSWORD:-raingutters_dev_password}@raingutters-db:5432/${POSTGRES_DB:-raingutters}?schema=public"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-dev-local-jwt-access-secret}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-dev-local-jwt-refresh-secret}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      AUTHORIZENET_LOGIN_ID: ${AUTHORIZENET_LOGIN_ID:-}
+      AUTHORIZENET_TRANSACTION_KEY: ${AUTHORIZENET_TRANSACTION_KEY:-}
+
+volumes:
+  raingutters_pgdata_dev:
+  raingutters_node_modules:

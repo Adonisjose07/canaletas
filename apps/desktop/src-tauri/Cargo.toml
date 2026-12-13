@@ -1,0 +1,22 @@
+[package]
+name = "raingutters-admin"
+version = "0.1.0"
+description = "RainGutters Admin Offline-First Desktop Application"
+authors = ["RainGutters"]
+edition = "2021"
+
+[lib]
+name = "raingutters_admin_lib"
+crate-type = ["static_lib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-fs = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

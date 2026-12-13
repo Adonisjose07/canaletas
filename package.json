@@ -1,0 +1,25 @@
+{
+  "name": "raingutters-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RainGutters Admin Desktop & Cloud API Platform (TypeScript Monorepo)",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm --workspace=@raingutters/shared run build && npm --workspace=@raingutters/database run generate && npm --workspace=@raingutters/database run build && npm --workspace=@raingutters/migrator run build && npm --workspace=@raingutters/api run build && npm --workspace=@raingutters/desktop run build",
+    "typecheck": "npm --workspace=@raingutters/shared run typecheck && npm --workspace=@raingutters/database run typecheck && npm --workspace=@raingutters/migrator run typecheck && npm --workspace=@raingutters/api run typecheck && npm --workspace=@raingutters/desktop run typecheck",
+    "test": "npm --workspace=@raingutters/shared run test && npm --workspace=@raingutters/migrator run test && npm --workspace=@raingutters/api run test && npm --workspace=@raingutters/desktop run test",
+    "db:validate": "npm --workspace=@raingutters/database run validate",
+    "db:generate": "npm --workspace=@raingutters/database run generate",
+    "db:migrate:dev": "npm --workspace=@raingutters/database run migrate:dev",
+    "migrate:dry-run": "npm --workspace=@raingutters/migrator run migrate -- --mode=dry-run",
+    "migrate:sqlite": "npm --workspace=@raingutters/migrator run migrate -- --mode=sqlite",
+    "migrate:postgres": "npm --workspace=@raingutters/migrator run migrate -- --mode=postgres"
+  }
+}
