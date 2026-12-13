@@ -1,6 +1,6 @@
 [package]
 name = "raingutters-admin"
-version = "0.1.0"
+version = "0.1.1"
 description = "RainGutters Admin Offline-First Desktop Application"
 authors = ["RainGutters"]
 edition = "2021"

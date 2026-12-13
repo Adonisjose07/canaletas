@@ -385,10 +385,10 @@ export class SqliteRepository implements DesktopRepository {
     );
   }
 
-  private async upsertRawSqliteRow(
+  private buildNormalizedSqliteRow(
     table: SyncEntityTable,
     payload: Record<string, unknown>,
-  ): Promise<void> {
+  ): Record<string, unknown> {
     const now = new Date().toISOString();
     const sqliteRecord = entityToSqliteRecord(table, payload);
     if (sqliteRecord.created_at === null || sqliteRecord.created_at === undefined) {
@@ -400,56 +400,124 @@ export class SqliteRepository implements DesktopRepository {
     if (sqliteRecord.version === null || sqliteRecord.version === undefined) {
       sqliteRecord.version = 1;
     }
-    const cols = Object.keys(sqliteRecord);
-    if (cols.length === 0 || !sqliteRecord.id) return;
+    return sqliteRecord;
+  }
 
-    if (table === 'stock_movements' && sqliteRecord.idempotency_key) {
-      await this.db.execute(
-        `DELETE FROM stock_movements WHERE idempotency_key = ? AND id <> ?`,
-        [sqliteRecord.idempotency_key, sqliteRecord.id],
-      );
+  private async upsertRawSqliteBatch(
+    table: SyncEntityTable,
+    rows: Record<string, unknown>[],
+  ): Promise<void> {
+    if (rows.length === 0) return;
+
+    if (table === 'stock_movements') {
+      for (const row of rows) {
+        if (row.idempotency_key && row.id) {
+          await this.db.execute(
+            `DELETE FROM stock_movements WHERE idempotency_key = ? AND id <> ?`,
+            [row.idempotency_key, row.id],
+          );
+        }
+      }
     }
 
-    const placeholders = cols.map(() => '?').join(', ');
-    const updates = cols
-      .filter((c) => c !== 'id')
-      .map((c) => `${c} = excluded.${c}`)
-      .join(', ');
-    const sql = `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders}) ON CONFLICT(id) DO UPDATE SET ${updates}`;
-    const values = cols.map((c) => sqliteRecord[c]);
-    await this.db.execute(sql, values);
+    // Group rows by identical column signature so multi-row VALUES bind cleanly
+    const bySignature = new Map<string, Record<string, unknown>[]>();
+    for (const row of rows) {
+      const cols = Object.keys(row).sort();
+      if (cols.length === 0 || !row.id) continue;
+      const sig = cols.join(',');
+      const bucket = bySignature.get(sig);
+      if (bucket) {
+        bucket.push(row);
+      } else {
+        bySignature.set(sig, [row]);
+      }
+    }
+
+    for (const [sig, bucket] of bySignature.entries()) {
+      const cols = sig.split(',');
+      const maxRowsPerStmt = Math.max(1, Math.floor(800 / cols.length));
+      const rowPlaceholder = `(${cols.map(() => '?').join(', ')})`;
+      const updates = cols
+        .filter((c) => c !== 'id')
+        .map((c) => `${c} = excluded.${c}`)
+        .join(', ');
+
+      for (let i = 0; i < bucket.length; i += maxRowsPerStmt) {
+        const chunk = bucket.slice(i, i + maxRowsPerStmt);
+        const valuesPlaceholders = chunk.map(() => rowPlaceholder).join(', ');
+        const params: unknown[] = [];
+        for (const r of chunk) {
+          for (const c of cols) {
+            params.push(r[c]);
+          }
+        }
+        const sql = `INSERT INTO ${table} (${cols.join(', ')}) VALUES ${valuesPlaceholders} ON CONFLICT(id) DO UPDATE SET ${updates}`;
+        await this.db.execute(sql, params);
+      }
+    }
+  }
+
+  private async upsertRawSqliteRow(
+    table: SyncEntityTable,
+    payload: Record<string, unknown>,
+  ): Promise<void> {
+    const sqliteRecord = this.buildNormalizedSqliteRow(table, payload);
+    if (!sqliteRecord.id) return;
+    await this.upsertRawSqliteBatch(table, [sqliteRecord]);
   }
 
   async applyRemoteChanges(changes: RemoteSyncChange[]): Promise<void> {
     if (changes.length === 0) return;
     await this.db.transaction(async () => {
+      let pendingTable: SyncEntityTable | null = null;
+      let pendingRows: Record<string, unknown>[] = [];
+
+      const flushPending = async () => {
+        if (pendingTable && pendingRows.length > 0) {
+          await this.upsertRawSqliteBatch(pendingTable, pendingRows);
+        }
+        pendingTable = null;
+        pendingRows = [];
+      };
+
       for (const change of changes) {
         const table = change.entityType;
         if (!(table in TABLE_META)) continue;
 
-        if (change.operation === SyncOperation.DELETE) {
-          const deletedAt =
-            (change.payload.deletedAt as string | undefined) ??
-            new Date().toISOString();
-          if (Object.keys(change.payload).length > 0) {
-            await this.upsertRawSqliteRow(table, {
-              ...change.payload,
-              id: change.entityId,
-              deletedAt,
-            });
-          } else {
-            await this.db.execute(
-              `UPDATE ${table} SET deleted_at = ?, updated_at = ? WHERE id = ?`,
-              [deletedAt, deletedAt, change.entityId],
-            );
-          }
-        } else {
-          await this.upsertRawSqliteRow(table, {
-            ...change.payload,
-            id: change.entityId,
-          });
+        if (
+          change.operation === SyncOperation.DELETE &&
+          Object.keys(change.payload).length === 0
+        ) {
+          await flushPending();
+          const deletedAt = new Date().toISOString();
+          await this.db.execute(
+            `UPDATE ${table} SET deleted_at = ?, updated_at = ? WHERE id = ?`,
+            [deletedAt, deletedAt, change.entityId],
+          );
+          continue;
         }
+
+        const deletedAt =
+          change.operation === SyncOperation.DELETE
+            ? ((change.payload.deletedAt as string | undefined) ??
+              new Date().toISOString())
+            : change.payload.deletedAt;
+
+        const normalized = this.buildNormalizedSqliteRow(table, {
+          ...change.payload,
+          id: change.entityId,
+          ...(change.operation === SyncOperation.DELETE ? { deletedAt } : {}),
+        });
+
+        if (pendingTable !== table) {
+          await flushPending();
+          pendingTable = table;
+        }
+        pendingRows.push(normalized);
       }
+
+      await flushPending();
     });
   }
 

@@ -29,14 +29,31 @@ function splitStatements(sql: string): string[] {
 export class TauriSqliteDb implements LocalDb {
   private db: Database | null = null;
   private readonly url: string;
+  private writeQueue: Promise<unknown> = Promise.resolve();
+  private insideTx = false;
 
   constructor(url: string = 'sqlite:raingutters.db') {
     this.url = url;
   }
 
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    if (this.insideTx) {
+      return task();
+    }
+    const next = this.writeQueue.then(task, task);
+    this.writeQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   async init(): Promise<void> {
     if (this.db) return;
     const conn = await Database.load(this.url);
+    await conn.execute('PRAGMA busy_timeout = 15000');
+    await conn.execute('PRAGMA journal_mode = WAL');
+    await conn.execute('PRAGMA synchronous = NORMAL');
     await conn.execute('PRAGMA foreign_keys = ON');
     for (const stmt of splitStatements(baseSchemaRaw)) {
       await conn.execute(stmt);
@@ -65,20 +82,26 @@ export class TauriSqliteDb implements LocalDb {
     sql: string,
     params: unknown[] = [],
   ): Promise<{ changes: number }> {
-    const res = await this.getConn().execute(sql, params);
-    return { changes: res.rowsAffected };
+    return this.enqueueWrite(async () => {
+      const res = await this.getConn().execute(sql, params);
+      return { changes: res.rowsAffected };
+    });
   }
 
   async transaction<T>(fn: (db: LocalDb) => Promise<T>): Promise<T> {
-    const conn = this.getConn();
-    await conn.execute('BEGIN IMMEDIATE');
-    try {
-      const result = await fn(this);
-      await conn.execute('COMMIT');
-      return result;
-    } catch (err) {
-      await conn.execute('ROLLBACK');
-      throw err;
+    // Do NOT issue BEGIN IMMEDIATE across @tauri-apps/plugin-sql's sqlx::SqlitePool:
+    // pooled connections are non-sticky per execute() call and cross-connection
+    // transactions trigger "(code: 5) database is locked". Serialize via async mutex instead.
+    if (this.insideTx) {
+      return fn(this);
     }
+    return this.enqueueWrite(async () => {
+      this.insideTx = true;
+      try {
+        return await fn(this);
+      } finally {
+        this.insideTx = false;
+      }
+    });
   }
 }
