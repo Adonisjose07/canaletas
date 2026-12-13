@@ -162,6 +162,7 @@ export function createMockPrismaState() {
       },
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.users.find((u) => u.id === where.id) ?? null,
+      findMany: async () => state.users,
       create: async ({ data }: { data: MockUserRecord }) => {
         const now = new Date();
         const rec: MockUserRecord = {
@@ -326,6 +327,7 @@ export function createMockPrismaState() {
     stockItem: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.stockItems.find((s) => s.id === where.id) ?? null,
+      findMany: async () => state.stockItems,
       update: async ({
         where,
         data,
@@ -349,6 +351,7 @@ export function createMockPrismaState() {
         state.stockMovements.find(
           (m) => m.idempotencyKey === where.idempotencyKey,
         ) ?? null,
+      findMany: async () => state.stockMovements,
       create: async ({ data }: { data: MockStockMovementRecord }) => {
         const now = new Date();
         const rec = {
@@ -366,6 +369,7 @@ export function createMockPrismaState() {
     order: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.orders.find((o) => o.id === where.id) ?? null,
+      findMany: async () => state.orders,
       create: async ({ data }: { data: MockOrderRecord }) => {
         const now = new Date();
         const rec: MockOrderRecord = {
@@ -395,6 +399,7 @@ export function createMockPrismaState() {
     orderItem: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.orderItems.find((oi) => oi.id === where.id) ?? null,
+      findMany: async () => state.orderItems,
       create: async ({ data }: { data: Record<string, unknown> & { id: string; version?: number } }) => {
         const now = new Date();
         const rec = {
@@ -463,6 +468,7 @@ export function createMockPrismaState() {
           ? state.appSettings.find((s) => s.id === where.id) ?? null
           : state.appSettings[0] ?? null,
       findFirst: async () => state.appSettings[0] ?? null,
+      findMany: async () => state.appSettings,
       create: async ({ data }: { data: Record<string, unknown> & { id: string; version?: number } }) => {
         const now = new Date();
         const rec = { ...data, version: data.version ?? 1, createdAt: now, updatedAt: now, deletedAt: null };
@@ -480,6 +486,7 @@ export function createMockPrismaState() {
     dumpsterService: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         state.dumpsterServices.find((d) => d.id === where.id) ?? null,
+      findMany: async () => state.dumpsterServices,
       update: async ({
         where,
         data,
@@ -494,7 +501,35 @@ export function createMockPrismaState() {
       },
     },
 
+    category: { findMany: async () => [] },
+    attribute: { findMany: async () => [] },
+    attributeValue: { findMany: async () => [] },
+    productAttributeValue: { findMany: async () => [] },
+    workerLocation: { findMany: async () => [] },
+    productMedia: { findMany: async () => [] },
+    delivery: { findMany: async () => [] },
+    appointment: { findMany: async () => [] },
+
     syncChangelog: {
+      count: async () => state.syncChangelog.length,
+      createMany: async ({
+        data,
+      }: {
+        data: Array<Omit<MockChangelogRecord, 'seq' | 'createdAt'>>;
+      }) => {
+        for (const item of data) {
+          state.syncChangelog.push({
+            seq: state.nextSeq++,
+            entityType: item.entityType,
+            entityId: item.entityId,
+            operation: item.operation,
+            payload: item.payload,
+            originDeviceId: item.originDeviceId ?? null,
+            createdAt: new Date(),
+          });
+        }
+        return { count: data.length };
+      },
       create: async ({
         data,
       }: {

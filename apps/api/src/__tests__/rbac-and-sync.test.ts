@@ -205,3 +205,115 @@ test('RBAC blocks SALES from admin endpoints and sync/push handles idempotency, 
     await app.close();
   }
 });
+
+test('POST /api/v1/sync/seed-changelog enforces ADMIN RBAC, redacts passwordHash, and is idempotent', async () => {
+  const { state, prisma } = createMockPrismaState();
+
+  const adminId = generateUuidV7();
+  const salesId = generateUuidV7();
+  const branchId = generateUuidV7();
+  const orderId = generateUuidV7();
+  const deviceId = generateUuidV7();
+
+  state.branches.push({
+    id: branchId,
+    code: 'SUR63',
+    name: 'Sur 63',
+    isActive: true,
+    version: 1,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    deletedAt: null,
+  });
+
+  state.users.push({
+    id: adminId,
+    firstName: 'Admin',
+    lastName: 'Root',
+    email: 'admin@test.local',
+    username: 'admin',
+    passwordHash: '$argon2id$SECRET_HASH_MUST_BE_REDACTED',
+    passwordAlgo: 'ARGON2ID',
+    role: UserRole.ADMIN,
+    accountStatus: 'ACTIVE',
+    isPreferred: false,
+    version: 1,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    deletedAt: null,
+  });
+
+  state.orders.push({
+    id: orderId,
+    documentNumber: 'INV-000500',
+    documentType: 'INVOICE',
+    paymentStatus: 'PAID',
+    subtotal: 250,
+    version: 1,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    deletedAt: null,
+  });
+
+  const salesToken = await signAccessToken({
+    userId: salesId,
+    role: UserRole.SALES,
+    deviceId,
+  });
+  const adminToken = await signAccessToken({
+    userId: adminId,
+    role: UserRole.ADMIN,
+    deviceId,
+  });
+
+  const app = buildApp({ prisma });
+  try {
+    // SALES cannot trigger seed-changelog
+    const forbidden = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sync/seed-changelog',
+      headers: { authorization: `Bearer ${salesToken}` },
+    });
+    assert.equal(forbidden.statusCode, 403);
+
+    // ADMIN seeds initial changelog cleanly
+    const firstSeed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sync/seed-changelog',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(firstSeed.statusCode, 200);
+    const firstBody = firstSeed.json() as {
+      seeded: boolean;
+      totalEvents: number;
+      counts: Record<string, number>;
+    };
+    assert.equal(firstBody.seeded, true);
+    assert.equal(firstBody.totalEvents, 3);
+    assert.equal(firstBody.counts.branches, 1);
+    assert.equal(firstBody.counts.users, 1);
+    assert.equal(firstBody.counts.orders, 1);
+
+    // Verify passwordHash is stripped in syncChangelog
+    const userLog = state.syncChangelog.find((c) => c.entityType === 'users');
+    assert.ok(userLog);
+    assert.equal(userLog.payload.passwordHash, undefined);
+    assert.equal(userLog.payload.firstName, 'Admin');
+
+    // Second call is a no-op (idempotent)
+    const secondSeed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sync/seed-changelog',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(secondSeed.statusCode, 200);
+    const secondBody = secondSeed.json() as {
+      seeded: boolean;
+      totalEvents: number;
+    };
+    assert.equal(secondBody.seeded, false);
+    assert.equal(secondBody.totalEvents, 3);
+  } finally {
+    await app.close();
+  }
+});

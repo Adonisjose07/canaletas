@@ -172,7 +172,7 @@ export class SyncEngine {
 
     while (true) {
       const res = await this.fetchFn(
-        `${session.apiUrl}/api/v1/sync/pull?since_seq=${sinceSeq}&limit=200`,
+        `${session.apiUrl}/api/v1/sync/pull?since_seq=${sinceSeq}&limit=500`,
         {
           method: 'GET',
           headers: {

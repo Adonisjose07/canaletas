@@ -1,9 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import type { PrismaClient } from '@raingutters/database';
-import { syncPushPayloadSchema } from '@raingutters/shared';
+import { UserRole, syncPushPayloadSchema } from '@raingutters/shared';
 import { z } from 'zod';
-import { authenticate } from '../../plugins/auth.js';
-import { processSyncPull, processSyncPush } from './sync.service.js';
+import { authenticate, requireRoles } from '../../plugins/auth.js';
+import {
+  processSyncPull,
+  processSyncPush,
+  seedInitialSyncChangelog,
+} from './sync.service.js';
 
 const syncPullQuerySchema = z.object({
   since_seq: z.coerce.number().int().min(0).default(0),
@@ -35,6 +39,20 @@ export function registerSyncRoutes(
         sinceSeq: query.since_seq,
         limit: query.limit,
       });
+      return reply.status(200).send(result);
+    },
+  );
+
+  app.post(
+    '/api/v1/sync/seed-changelog',
+    {
+      preHandler: [
+        authenticate,
+        requireRoles(UserRole.SUPER_ADMIN, UserRole.ADMIN),
+      ],
+    },
+    async (_request, reply) => {
+      const result = await seedInitialSyncChangelog(prisma);
       return reply.status(200).send(result);
     },
   );

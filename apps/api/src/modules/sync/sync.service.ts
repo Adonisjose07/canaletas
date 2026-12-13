@@ -540,3 +540,181 @@ export async function processSyncPull(
     changes,
   };
 }
+
+export interface SeedChangelogResult {
+  seeded: boolean;
+  totalEvents: number;
+  counts: Record<string, number>;
+}
+
+const SEED_TABLE_ORDER: Array<{
+  entityType: string;
+  fetchRows: (prisma: PrismaClient) => Promise<Array<Record<string, unknown>>>;
+}> = [
+  {
+    entityType: 'branches',
+    fetchRows: (p) =>
+      p.branch.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'app_settings',
+    fetchRows: (p) =>
+      p.appSetting.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'categories',
+    fetchRows: (p) =>
+      p.category.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'products',
+    fetchRows: (p) =>
+      p.product.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'attributes',
+    fetchRows: (p) =>
+      p.attribute.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'attribute_values',
+    fetchRows: (p) =>
+      p.attributeValue.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+  {
+    entityType: 'product_attribute_values',
+    fetchRows: (p) =>
+      p.productAttributeValue.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+  {
+    entityType: 'users',
+    fetchRows: (p) =>
+      p.user.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'worker_locations',
+    fetchRows: (p) =>
+      p.workerLocation.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+  {
+    entityType: 'product_media',
+    fetchRows: (p) =>
+      p.productMedia.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+  {
+    entityType: 'stock_items',
+    fetchRows: (p) =>
+      p.stockItem.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'stock_movements',
+    fetchRows: (p) =>
+      p.stockMovement.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+  {
+    entityType: 'orders',
+    fetchRows: (p) =>
+      p.order.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'order_items',
+    fetchRows: (p) =>
+      p.orderItem.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'deliveries',
+    fetchRows: (p) =>
+      p.delivery.findMany({ orderBy: { createdAt: 'asc' } }) as unknown as Promise<
+        Array<Record<string, unknown>>
+      >,
+  },
+  {
+    entityType: 'dumpster_services',
+    fetchRows: (p) =>
+      p.dumpsterService.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+  {
+    entityType: 'appointments',
+    fetchRows: (p) =>
+      p.appointment.findMany({
+        orderBy: { createdAt: 'asc' },
+      }) as unknown as Promise<Array<Record<string, unknown>>>,
+  },
+];
+
+export async function seedInitialSyncChangelog(
+  prisma: PrismaClient,
+): Promise<SeedChangelogResult> {
+  const existingCount = await prisma.syncChangelog.count();
+  if (existingCount > 0) {
+    return {
+      seeded: false,
+      totalEvents: existingCount,
+      counts: {},
+    };
+  }
+
+  const counts: Record<string, number> = {};
+  let totalEvents = 0;
+
+  for (const step of SEED_TABLE_ORDER) {
+    const rows = await step.fetchRows(prisma);
+    counts[step.entityType] = rows.length;
+    if (rows.length === 0) continue;
+
+    for (let i = 0; i < rows.length; i += 500) {
+      const slice = rows.slice(i, i + 500);
+      const data = slice.map((row) => ({
+        entityType: step.entityType,
+        entityId: String(row.id),
+        operation:
+          row.deletedAt !== null && row.deletedAt !== undefined
+            ? SyncOperation.DELETE
+            : SyncOperation.UPSERT,
+        payload: sanitizeSyncPayload(
+          step.entityType,
+          row,
+        ) as Prisma.InputJsonValue,
+        originDeviceId: null,
+      }));
+      await prisma.syncChangelog.createMany({ data });
+      totalEvents += data.length;
+    }
+  }
+
+  return {
+    seeded: true,
+    totalEvents,
+    counts,
+  };
+}
